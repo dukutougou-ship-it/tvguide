@@ -333,14 +333,19 @@ function matchedKeywords(p){
 }
 
 /* ---------- 日付 ---------- */
-function dayBase(o){const d=new Date();d.setDate(d.getDate()+o);d.setHours(DAY_START_H,0,0,0);return d;}
+const JST_OFFSET_MS=9*60*60*1000;
+function jst(t){return new Date(t+JST_OFFSET_MS);}
+function dayBase(o){
+  const n=jst(Date.now());
+  return new Date(Date.UTC(n.getUTCFullYear(),n.getUTCMonth(),n.getUTCDate()+o,DAY_START_H,0,0,0)-JST_OFFSET_MS);
+}
 const WD=["日","月","火","水","木","金","土"];
 function renderDays(){
   const box=document.getElementById("days"); box.innerHTML="";
   for(let i=0;i<8;i++){
-    const d=dayBase(i),b=document.createElement("button");
-    const cls=d.getDay()===0?"sun":d.getDay()===6?"sat":"";
-    b.innerHTML=(i===0?"今日 ":"")+(d.getMonth()+1)+"/"+d.getDate()+' <span class="'+cls+'">('+WD[d.getDay()]+')</span>';
+    const d=jst(dayBase(i).getTime()),b=document.createElement("button");
+    const cls=d.getUTCDay()===0?"sun":d.getUTCDay()===6?"sat":"";
+    b.innerHTML=(i===0?"今日 ":"")+(d.getUTCMonth()+1)+"/"+d.getUTCDate()+' <span class="'+cls+'">('+WD[d.getUTCDay()]+')</span>';
     if(i===S.day) b.className="on";
     b.onclick=()=>{S.day=i;renderDays();render();};
     box.appendChild(b);
@@ -361,10 +366,10 @@ function visibleChannels(){
   if(S.favOnly) ids=ids.filter(id=>S.favs.has(id));
   return ids.sort((a,b)=>(S.favs.has(b)?1:0)-(S.favs.has(a)?1:0));
 }
-const fmt=t=>{const d=new Date(t);
-  return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");};
-const fmtFull=t=>{const d=new Date(t);
-  return (d.getMonth()+1)+"/"+d.getDate()+"("+WD[d.getDay()]+") "+fmt(t);};
+const fmt=t=>{const d=jst(t);
+  return String(d.getUTCHours()).padStart(2,"0")+":"+String(d.getUTCMinutes()).padStart(2,"0");};
+const fmtFull=t=>{const d=jst(t);
+  return (d.getUTCMonth()+1)+"/"+d.getUTCDate()+"("+WD[d.getUTCDay()]+") "+fmt(t);};
 
 function render(){
   const grid=document.getElementById("grid"),empty=document.getElementById("empty");
@@ -442,7 +447,7 @@ function render(){
 
   drawNow(base,end);
   document.getElementById("srcmeta").textContent=
-    S.channels.size+"ch / "+S.index.length.toLocaleString()+"番組";
+    S.channels.size+"ch / "+S.index.length.toLocaleString()+"番組・日本時間表示";
   document.getElementById("watchCount").textContent=S.saved.length+S.keywords.length;
 
   if(S.jumpTo){const t=S.jumpTo;S.jumpTo=null;scrollToProgram(t);}
@@ -606,12 +611,12 @@ document.getElementById("csvBtn").onclick=()=>{
   const esc=v=>{ v=(v==null?"":String(v)); return /[",\n]/.test(v) ? '"'+v.replace(/"/g,'""')+'"' : v; };
   const rows=[["番組名","放送日","開始","終了","チャンネル"]];
   for(const p of S.saved){
-    const d=new Date(p.start);
+    const d=jst(p.start), e2=jst(p.stop);
     rows.push([
       p.title,
-      d.getFullYear()+"/"+pad(d.getMonth()+1)+"/"+pad(d.getDate()),
-      pad(new Date(p.start).getHours())+":"+pad(new Date(p.start).getMinutes()),
-      pad(new Date(p.stop).getHours())+":"+pad(new Date(p.stop).getMinutes()),
+      d.getUTCFullYear()+"/"+pad(d.getUTCMonth()+1)+"/"+pad(d.getUTCDate()),
+      pad(d.getUTCHours())+":"+pad(d.getUTCMinutes()),
+      pad(e2.getUTCHours())+":"+pad(e2.getUTCMinutes()),
       p.chName
     ]);
   }
