@@ -134,7 +134,6 @@ main{flex:1;overflow:auto;position:relative}
 @media (max-width:640px){:root{--col:150px}h1{font-size:21px}.panel{width:100%}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
-lsof -ti:3000 | xargs kill
 </head>
 <body>
 
@@ -282,6 +281,9 @@ function inner(chunk,tag){
 }
 function loadXmltv(text){
   S.raw=text; S.channels=new Map(); S.index=[];
+  /* epg.pwは「+0000」表記だが中身はUTC+8の壁時計（日本時間-1時間）。
+     例: めざましテレビ 04:25表記=実際は05:25 JST。そのまま読むと8時間ずれるので補正する */
+  const epgPw=/generator-info-name="epg\.pw"/.test(text.slice(0,2000));
   let m;
   const chRe=/<channel\b([^>]*)>([\s\S]*?)<\/channel>/g;
   while((m=chRe.exec(text))){
@@ -291,8 +293,13 @@ function loadXmltv(text){
   const pRe=/<programme\b([^>]*)>/g;
   while((m=pRe.exec(text))){
     const ch=attr(m[1],"channel");
-    const start=parseXmltvTime(attr(m[1],"start"));
-    const stop=parseXmltvTime(attr(m[1],"stop"));
+    const startRaw=attr(m[1],"start"), stopRaw=attr(m[1],"stop");
+    let start=parseXmltvTime(startRaw);
+    let stop=parseXmltvTime(stopRaw);
+    if(epgPw){
+      if(start!=null&&/\+0000\s*$/.test(startRaw)) start-=8*3600000;
+      if(stop!=null&&/\+0000\s*$/.test(stopRaw)) stop-=8*3600000;
+    }
     if(!ch||start==null) continue;
     const close=text.indexOf("</programme>",pRe.lastIndex);
     if(close<0) continue;
@@ -360,9 +367,23 @@ function dayOffsetOf(t){
 }
 
 /* ---------- 描画 ---------- */
+function defaultChannels(){
+  const norm=s=>s.replace(/[\s　・]/g,"");
+  const groups=[["NHK東京総合","NHK総合1","NHK総合"],["NHK東京教育","NHK教育","NHKEテレ","Eテレ"],
+    ["日本テレビ"],["テレビ朝日"],["TBS"],["テレビ東京"],["フジテレビ"],["TOKYOMX"]];
+  const chans=[...S.channels.values()], out=[];
+  for(const g of groups){
+    let hit=chans.find(c=>g.includes(norm(c.name)));
+    if(!hit) hit=chans.find(c=>g.some(p=>norm(c.name).startsWith(p)));
+    if(hit&&!out.includes(hit.id)) out.push(hit.id);
+  }
+  for(const c of chans){ if(out.length>=8) break; if(!out.includes(c.id)) out.push(c.id); }
+  return out.slice(0,8);
+}
 function visibleChannels(){
-  let ids=S.shown.length?S.shown:[...S.channels.keys()].slice(0,8);
+  let ids=S.shown.length?S.shown:defaultChannels();
   ids=ids.filter(id=>S.channels.has(id));
+  if(!ids.length) ids=defaultChannels();
   if(S.favOnly) ids=ids.filter(id=>S.favs.has(id));
   return ids.sort((a,b)=>(S.favs.has(b)?1:0)-(S.favs.has(a)?1:0));
 }
@@ -680,7 +701,7 @@ function renderPicker(filter){
 }
 document.getElementById("chBtn").onclick=()=>{
   if(!S.channels.size){setStatus("先にXMLTVを読み込んでください。",true);return;}
-  if(!S.shown.length) S.shown=[...S.channels.keys()].slice(0,8);
+  if(!S.shown.length) S.shown=defaultChannels();
   renderPicker(""); document.getElementById("picker").classList.add("open");
   setTimeout(function(){
     var first=document.querySelector("#plist .prow");
@@ -698,7 +719,7 @@ function setStatus(msg,isErr){
   el.textContent=msg; el.className="status"+(isErr?" err":"");
 }
 function afterLoad(label){
-  if(!S.shown.length) S.shown=[...S.channels.keys()].slice(0,8);
+  if(!S.shown.some(id=>S.channels.has(id))){ S.shown=defaultChannels(); store.set("shown",S.shown); }
   renderWatch(); render(); setStatus(label);
 }
 document.getElementById("file").onchange=async e=>{
@@ -768,7 +789,9 @@ window.onXmltvResult=function(ok,payload){
 (function(){
   var saved=(function(){try{return JSON.parse(localStorage.getItem("tvguide:url"))||"";}catch(e){return "";}})();
   var hasBridge=(typeof window.Android!=="undefined" && window.Android.fetchXmltv);
-  var url=saved || (hasBridge && window.Android.defaultUrl ? window.Android.defaultUrl() : "https://raw.githubusercontent.com/karenda-jp/etc/refs/heads/main/guides.xml");
+  var url=saved;
+  if(!url || /karenda-jp/.test(url)) url=(hasBridge && window.Android.defaultUrl) ? window.Android.defaultUrl() : "";
+  if(!url || /karenda-jp/.test(url)) url="https://epg.pw/xmltv/epg_JP.xml";
   if(!url) return;
   var box=document.getElementById("url"); if(box) box.value=url;
   try{ localStorage.setItem("tvguide:url", JSON.stringify(url)); }catch(e){}
