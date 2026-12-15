@@ -39,6 +39,8 @@ button.tiny{padding:3px 7px;font-size:11px}
 .days button{border:none;border-right:1px solid var(--rule);background:none;
   padding:9px 14px;white-space:nowrap;font-size:12px;color:var(--sub)}
 .days button.on{background:var(--ink);color:var(--paper);font-weight:700}
+.days button:disabled{opacity:.32;cursor:default}
+.days button:disabled:hover{background:none}
 .days .sat{color:#2F5DA8}
 .days .sun{color:var(--shu)}
 .days button.on .sat,.days button.on .sun{color:inherit}
@@ -252,7 +254,7 @@ const S={
   favs:new Set(store.get("favs",[])),
   saved:store.get("saved",[]),
   keywords:store.get("keywords",[]),
-  favOnly:false, day:0, ppm:store.get("ppm",1.5), jumpTo:null
+  favOnly:false, day:0, ppm:store.get("ppm",1.5), jumpTo:null, dataEnd:0
 };
 const DAY_START_H=5, DAY_HOURS=24;
 const savedKey=p=>p.ch+"|"+p.start;
@@ -306,6 +308,7 @@ function loadXmltv(text){
     S.index.push({ch,start,stop:stop??start+1800000,s:pRe.lastIndex,e:close});
   }
   S.index.sort((a,b)=>a.start-b.start);
+  S.dataEnd=S.index.reduce((mx,it)=>Math.max(mx,it.stop),0);
 }
 function body(it){
   const c=S.raw.slice(it.s,it.e);
@@ -354,6 +357,7 @@ function renderDays(){
     const cls=d.getUTCDay()===0?"sun":d.getUTCDay()===6?"sat":"";
     b.innerHTML=(i===0?"今日 ":"")+(d.getUTCMonth()+1)+"/"+d.getUTCDate()+' <span class="'+cls+'">('+WD[d.getUTCDay()]+')</span>';
     if(i===S.day) b.className="on";
+    if(S.dataEnd && dayBase(i).getTime()>=S.dataEnd){ b.disabled=true; b.title="まだ番組データがありません"; }
     b.onclick=()=>{S.day=i;renderDays();render();};
     box.appendChild(b);
   }
@@ -468,7 +472,8 @@ function render(){
 
   drawNow(base,end);
   document.getElementById("srcmeta").textContent=
-    S.channels.size+"ch / "+S.index.length.toLocaleString()+"番組・日本時間表示";
+    S.channels.size+"ch / "+S.index.length.toLocaleString()+"番組・日本時間表示"+
+    (S.dataEnd?"・データは"+fmtFull(S.dataEnd)+"まで":"");
   document.getElementById("watchCount").textContent=S.saved.length+S.keywords.length;
 
   if(S.jumpTo){const t=S.jumpTo;S.jumpTo=null;scrollToProgram(t);}
@@ -720,7 +725,16 @@ function setStatus(msg,isErr){
 }
 function afterLoad(label){
   if(!S.shown.some(id=>S.channels.has(id))){ S.shown=defaultChannels(); store.set("shown",S.shown); }
-  renderWatch(); render(); setStatus(label);
+  /* epg.pw切替で自動表示になった8局だけ、切替前の並び（日テレは右端）に戻す */
+  const norm=s=>s.replace(/[\s　・]/g,"");
+  const want=["NHK東京総合","NHK東京教育","テレビ朝日","TBS","テレビ東京","フジテレビ","TOKYOMX","日本テレビ"];
+  const shownNames=S.shown.map(id=>{const c=S.channels.get(id);return c?norm(c.name):"";});
+  if(S.shown.length===8 && want.every(w=>shownNames.includes(w))){
+    S.shown=want.map(w=>S.shown[shownNames.indexOf(w)]);
+    store.set("shown",S.shown);
+  }
+  if(S.dataEnd && dayBase(S.day).getTime()>=S.dataEnd) S.day=0;
+  renderDays(); renderWatch(); render(); setStatus(label);
 }
 document.getElementById("file").onchange=async e=>{
   const f=e.target.files[0]; if(!f) return;
